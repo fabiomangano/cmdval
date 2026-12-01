@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { readFile } from "node:fs/promises";
 import {
   normalizeName,
   parseCommandEntry,
@@ -36,14 +37,37 @@ const COMMAND_ARGUMENTS: Record<Command, number> = {
   [COMMANDS.SEARCH]: 1,
 };
 
+const HELP_TEXT = `Usage
+  cmdval <command> [arguments]
+  cmdval --help
+  cmdval --version
+
+Commands
+  add <name> <command>     Save a command under a unique name.
+  list                    List all saved commands.
+  get <name>              Print the saved command.
+  update <name> <command> Replace the saved command text.
+  delete <name>           Remove a saved command.
+  search <query>          Find matches in names and command text.
+
+Options
+  --help                  Show this help.
+  --version               Show the installed version.
+
+Examples
+  cmdval add git-status "git status --short"
+  cmdval list
+  cmdval get git-status
+  cmdval update git-status "git status --branch"
+  cmdval search "git status"
+  cmdval delete git-status`;
+
 function isValidCommand(command: string): command is Command {
   const values: string[] = Object.values(COMMANDS);
   return values.includes(command);
 }
 
-function validateArguments(command: Command, args: string[]): void {
-  const expected = COMMAND_ARGUMENTS[command];
-
+function validateArguments(command: string, args: string[], expected: number): void {
   if (args.length !== expected) {
     const argumentLabel = expected === 1 ? "argument" : "arguments";
     throw new Error(
@@ -53,7 +77,7 @@ function validateArguments(command: Command, args: string[]): void {
 }
 
 function prepareCommand(command: Command, args: string[]): () => Promise<void> {
-  validateArguments(command, args);
+  validateArguments(command, args, COMMAND_ARGUMENTS[command]);
 
   switch (command) {
     case COMMANDS.ADD: {
@@ -109,6 +133,22 @@ function printEntries(entries: CommandEntry[], emptyMessage: string): void {
   }
 }
 
+async function printVersion(): Promise<void> {
+  const packagePath = new URL("../package.json", import.meta.url);
+  const metadata: unknown = JSON.parse(await readFile(packagePath, "utf8"));
+
+  if (
+    typeof metadata !== "object" ||
+    metadata === null ||
+    !("version" in metadata) ||
+    typeof metadata.version !== "string"
+  ) {
+    throw new Error("Missing version in package metadata.");
+  }
+
+  console.log(metadata.version);
+}
+
 async function runCli(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
 
@@ -116,6 +156,16 @@ async function runCli(): Promise<void> {
     if (!command?.trim()) {
       const availableCommands = Object.values(COMMANDS).join(", ");
       throw new Error(`Missing command. Available commands are ${availableCommands}.`);
+    }
+
+    if (command === "--help" || command === "--version") {
+      validateArguments(command, args, 0);
+      if (command === "--help") {
+        console.log(HELP_TEXT);
+      } else {
+        await printVersion();
+      }
+      return;
     }
 
     if (!isValidCommand(command)) {
