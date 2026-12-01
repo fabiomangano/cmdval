@@ -6,6 +6,15 @@ import {
   requireArgument,
   type CommandEntry,
 } from "./command-entry.js";
+import {
+  addCommand,
+  deleteCommand,
+  getCommand,
+  listCommands,
+  searchCommands,
+  updateCommand,
+} from "./commands.js";
+import { initializeStorage } from "./storage.js";
 
 const COMMANDS = {
   ADD: "add",
@@ -43,37 +52,64 @@ function validateArguments(command: Command, args: string[]): void {
   }
 }
 
-function callCommand(command: Command, args: string[]): void {
+function prepareCommand(command: Command, args: string[]): () => Promise<void> {
   validateArguments(command, args);
 
   switch (command) {
-    case COMMANDS.ADD:
-      addCommand(parseCommandEntry(args[0], args[1]));
-      break;
+    case COMMANDS.ADD: {
+      const { name, command: content } = parseCommandEntry(args[0], args[1]);
+      return async () => {
+        const entry = await addCommand(name, content);
+        console.log(`Added "${entry.name}".`);
+      };
+    }
 
     case COMMANDS.LIST:
-      listCommand();
-      break;
+      return async () => printEntries(await listCommands(), "No commands saved.");
 
-    case COMMANDS.GET:
-      getCommand(normalizeName(args[0]));
-      break;
+    case COMMANDS.GET: {
+      const name = normalizeName(args[0]);
+      return async () => {
+        const entry = await getCommand(name);
+        console.log(entry.command);
+      };
+    }
 
-    case COMMANDS.UPDATE:
-      updateCommand(parseCommandEntry(args[0], args[1]));
-      break;
+    case COMMANDS.UPDATE: {
+      const { name, command: content } = parseCommandEntry(args[0], args[1]);
+      return async () => {
+        const entry = await updateCommand(name, content);
+        console.log(`Updated "${entry.name}".`);
+      };
+    }
 
-    case COMMANDS.DELETE:
-      deleteCommand(normalizeName(args[0]));
-      break;
+    case COMMANDS.DELETE: {
+      const name = normalizeName(args[0]);
+      return async () => {
+        await deleteCommand(name);
+        console.log(`Deleted "${name}".`);
+      };
+    }
 
-    case COMMANDS.SEARCH:
-      searchCommand(requireArgument(args[0], "query"));
-      break;
+    case COMMANDS.SEARCH: {
+      const query = requireArgument(args[0], "query");
+      return async () => printEntries(await searchCommands(query), "No matching commands.");
+    }
   }
 }
 
-function runCli(): void {
+function printEntries(entries: CommandEntry[], emptyMessage: string): void {
+  if (entries.length === 0) {
+    console.log(emptyMessage);
+    return;
+  }
+
+  for (const { name, command } of entries) {
+    console.log(`${name}: ${command}`);
+  }
+}
+
+async function runCli(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
 
   try {
@@ -86,7 +122,9 @@ function runCli(): void {
       throw new Error(`Unknown command "${command}".`);
     }
 
-    callCommand(command, args);
+    const execute = prepareCommand(command, args);
+    await initializeStorage();
+    await execute();
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
 
@@ -94,28 +132,4 @@ function runCli(): void {
   }
 }
 
-function addCommand({ name, command }: CommandEntry): void {
-  console.log("add", name, command);
-}
-
-function listCommand(): void {
-  console.log("list");
-}
-
-function getCommand(name: string): void {
-  console.log("get", name);
-}
-
-function updateCommand({ name, command }: CommandEntry): void {
-  console.log("update", name, command);
-}
-
-function deleteCommand(name: string): void {
-  console.log("delete", name);
-}
-
-function searchCommand(query: string): void {
-  console.log("search", query);
-}
-
-runCli();
+await runCli();
