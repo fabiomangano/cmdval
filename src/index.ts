@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 
-import type { CommandEntry } from "./command-entry.js";
+import {
+  normalizeName,
+  parseCommandEntry,
+  requireArgument,
+  type CommandEntry,
+} from "./command-entry.js";
 
 const COMMANDS = {
   ADD: "add",
@@ -38,41 +43,12 @@ function validateArguments(command: Command, args: string[]): void {
   }
 }
 
-function requireArgument(value: string | undefined, label: string): string {
-  if (!value?.trim()) {
-    throw new Error(
-      `The "${label}" argument must contain a non-whitespace character.`,
-    );
-  }
-
-  return value;
-}
-
-function normalizeName(value: string | undefined): string {
-  const name = requireArgument(value, "name");
-
-  if (/[^A-Za-z0-9_-]/.test(name)) {
-    throw new Error(
-      'The "name" argument may contain only ASCII letters, digits, hyphens, and underscores.',
-    );
-  }
-
-  return name.toLowerCase();
-}
-
-function parseCommandEntry(args: string[]): CommandEntry {
-  return {
-    name: normalizeName(args[0]),
-    command: requireArgument(args[1], "command"),
-  };
-}
-
 function callCommand(command: Command, args: string[]): void {
   validateArguments(command, args);
 
   switch (command) {
     case COMMANDS.ADD:
-      addCommand(parseCommandEntry(args));
+      addCommand(parseCommandEntry(args[0], args[1]));
       break;
 
     case COMMANDS.LIST:
@@ -84,7 +60,7 @@ function callCommand(command: Command, args: string[]): void {
       break;
 
     case COMMANDS.UPDATE:
-      updateCommand(parseCommandEntry(args));
+      updateCommand(parseCommandEntry(args[0], args[1]));
       break;
 
     case COMMANDS.DELETE:
