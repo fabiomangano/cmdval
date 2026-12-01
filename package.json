@@ -1,11 +1,11 @@
 {
-  "name": "cli-task",
+  "name": "cmdval",
   "private": true,
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
   "engines": {
-    "node": ">=24.14.0 "
+    "node": ">=22"
   },
   "scripts": {
     "build": "tsc",
@@ -21,6 +21,6 @@
     "typescript": "^7.0.2"
   },
   "bin": {
-    "task-cli": "./dist/index.js"
+    "cmdval": "./dist/index.js"
   }
 }
