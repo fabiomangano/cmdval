@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import type { CommandEntry } from "./command-entry.js";
+
 const COMMANDS = {
   ADD: "add",
   LIST: "list",
@@ -46,15 +48,31 @@ function requireArgument(value: string | undefined, label: string): string {
   return value;
 }
 
+function normalizeName(value: string | undefined): string {
+  const name = requireArgument(value, "name");
+
+  if (/[^A-Za-z0-9_-]/.test(name)) {
+    throw new Error(
+      'The "name" argument may contain only ASCII letters, digits, hyphens, and underscores.',
+    );
+  }
+
+  return name.toLowerCase();
+}
+
+function parseCommandEntry(args: string[]): CommandEntry {
+  return {
+    name: normalizeName(args[0]),
+    command: requireArgument(args[1], "command"),
+  };
+}
+
 function callCommand(command: Command, args: string[]): void {
   validateArguments(command, args);
 
   switch (command) {
     case COMMANDS.ADD:
-      addCommand(
-        requireArgument(args[0], "name"),
-        requireArgument(args[1], "command"),
-      );
+      addCommand(parseCommandEntry(args));
       break;
 
     case COMMANDS.LIST:
@@ -62,18 +80,15 @@ function callCommand(command: Command, args: string[]): void {
       break;
 
     case COMMANDS.GET:
-      getCommand(requireArgument(args[0], "name"));
+      getCommand(normalizeName(args[0]));
       break;
 
     case COMMANDS.UPDATE:
-      updateCommand(
-        requireArgument(args[0], "name"),
-        requireArgument(args[1], "command"),
-      );
+      updateCommand(parseCommandEntry(args));
       break;
 
     case COMMANDS.DELETE:
-      deleteCommand(requireArgument(args[0], "name"));
+      deleteCommand(normalizeName(args[0]));
       break;
 
     case COMMANDS.SEARCH:
@@ -103,7 +118,7 @@ function runCli(): void {
   }
 }
 
-function addCommand(name: string, command: string): void {
+function addCommand({ name, command }: CommandEntry): void {
   console.log("add", name, command);
 }
 
@@ -115,7 +130,7 @@ function getCommand(name: string): void {
   console.log("get", name);
 }
 
-function updateCommand(name: string, command: string): void {
+function updateCommand({ name, command }: CommandEntry): void {
   console.log("update", name, command);
 }
 
