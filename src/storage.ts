@@ -13,7 +13,7 @@ import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseCommandEntry, type CommandEntry } from "./command-entry.js";
+import { parseCommandDocument, validateCommands, type CommandEntry } from "./command-entry.js";
 
 const LOCK_TIMEOUT_MS = 5_000;
 const LOCK_RETRY_MS = 100;
@@ -183,55 +183,12 @@ export async function initializeStorage(): Promise<void> {
   });
 }
 
-export async function readCommands(): Promise<CommandEntry[]> {
+export async function readCommands({ allowMissing = false } = {}): Promise<CommandEntry[]> {
   const filePath = getStoragePath();
-  const content = await readFile(filePath, "utf8");
-
-  let data: unknown;
-  try {
-    data = JSON.parse(content);
-  } catch (error) {
-    throw new Error(`Invalid JSON in "${filePath}".`, { cause: error });
+  if (allowMissing && !(await storeExists(filePath))) {
+    return [];
   }
-
-  return validateCommands(data, filePath);
-}
-
-function validateCommands(data: unknown, filePath: string): CommandEntry[] {
-  if (!Array.isArray(data)) {
-    throw new Error(`Invalid command data in "${filePath}". Expected an array.`);
-  }
-
-  const names = new Set<string>();
-  return data.map((value: unknown, index): CommandEntry => {
-    const location = `Invalid command entry at index ${index} in "${filePath}"`;
-
-    if (
-      typeof value !== "object" ||
-      value === null ||
-      !("name" in value) ||
-      !("command" in value)
-    ) {
-      throw new Error(`${location}. Expected an object with "name" and "command" fields.`);
-    }
-
-    let entry: CommandEntry;
-    try {
-      entry = parseCommandEntry(value.name, value.command);
-    } catch (error) {
-      if (!(error instanceof Error)) {
-        throw error;
-      }
-      throw new Error(`${location}. ${error.message}`, { cause: error });
-    }
-
-    if (names.has(entry.name)) {
-      throw new Error(`${location}. Duplicate command name "${entry.name}".`);
-    }
-
-    names.add(entry.name);
-    return entry;
-  });
+  return parseCommandDocument(await readFile(filePath, "utf8"), filePath);
 }
 
 async function syncDirectory(directory: string): Promise<void> {

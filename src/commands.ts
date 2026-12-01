@@ -1,5 +1,6 @@
 import {
   normalizeName,
+  parseCommandDocument,
   parseCommandEntry,
   requireArgument,
   type CommandEntry,
@@ -67,4 +68,30 @@ export async function searchCommands(query: string): Promise<CommandEntry[]> {
     ({ name, command }) =>
       name.includes(normalizedQuery) || command.toLowerCase().includes(normalizedQuery),
   );
+}
+
+export async function exportCommands(): Promise<string> {
+  const entries = await readCommands({ allowMissing: true });
+  return JSON.stringify(entries, null, 2) + "\n";
+}
+
+export async function importCommands(
+  content: string,
+  source: string,
+): Promise<{ imported: number; skipped: number }> {
+  const incoming = parseCommandDocument(content, source);
+  if (incoming.length === 0) {
+    return { imported: 0, skipped: 0 };
+  }
+
+  return withLock(async () => {
+    const entries = await readCommands({ allowMissing: true });
+    const existingNames = new Set(entries.map(({ name }) => name));
+    const additions = incoming.filter(({ name }) => !existingNames.has(name));
+    if (additions.length > 0) {
+      await saveCommands([...entries, ...additions]);
+    }
+
+    return { imported: additions.length, skipped: incoming.length - additions.length };
+  });
 }

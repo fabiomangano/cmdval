@@ -1,6 +1,6 @@
 # cmdval
 
-cmdval is a lightweight CLI for saving frequently used terminal commands by name and finding them later. It runs on macOS, Linux, and Windows.
+cmdval is a lightweight CLI for saving, finding, and running terminal commands by name. It runs on macOS, Linux, and Windows.
 
 ## Requirements
 
@@ -8,16 +8,19 @@ Node.js 22 or later and npm. The installed CLI has no runtime dependencies.
 
 ## Installation
 
-From the repository root, create a local npm package and install it globally.
+Download `cmdval-2.3.0.tgz` from GitHub Releases and install it globally. [GitHub Releases](https://github.com/fabiomangano/cmdval/releases)
+
+```sh
+npm install --global ./cmdval-2.3.0.tgz
+cmdval --version
+```
+
+To build the tarball from source, run these commands from the repository root. `npm pack` compiles the CLI and prints the filename to use in the install command above.
 
 ```sh
 npm ci
 npm pack
-npm install --global ./cmdval-2.2.0.tgz
-cmdval --version
 ```
-
-`npm pack` compiles the CLI and prints the tarball filename. Use that filename if the version changes.
 
 ## Usage
 
@@ -29,6 +32,9 @@ cmdval --version
 | `cmdval update <name> <command>` | Replace the saved command text. |
 | `cmdval delete <name>` | Remove a saved command. |
 | `cmdval search <query>` | Match a case-insensitive substring in names and command text. |
+| `cmdval export [path]` | Export formatted JSON to a new file or stdout. |
+| `cmdval import [path]` | Merge JSON from a file or stdin. |
+| `cmdval run <name>` | Execute a saved command in the platform's default shell. |
 | `cmdval --help` | Show usage and examples. |
 | `cmdval --version` | Show the installed version. |
 
@@ -40,12 +46,38 @@ cmdval list
 cmdval get git-status
 cmdval update git-status "git status --branch"
 cmdval search "git status"
+cmdval run git-status
 cmdval delete git-status
 ```
 
+### Run a saved command
+
+`run` takes exactly one command name. cmdval passes the stored text directly to the shell, which interprets its operators and expansions. The child inherits the current working directory, environment, stdin, stdout, and stderr. This lets you pipe input and redirect output as you would with a command typed directly into a shell. cmdval waits for the shell to finish and returns its exit code. Execution holds no storage lock and adds nothing to stdout. [Node.js spawn and stdio options](https://nodejs.org/docs/latest-v22.x/api/child_process.html#child_processspawncommand-args-options)
+
+**Run only commands you trust.** An imported command can contain arbitrary shell code. Inspect unfamiliar entries with `cmdval get <name>` before running them. The shell executes with your current user's privileges and can access files, credentials, and network resources available to that user. Shell execution provides no sandbox. Only an explicit `run` invocation starts a saved command.
+
+Node uses `/bin/sh` on macOS and Linux and `ComSpec` on Windows, with `cmd.exe` as the Windows fallback. Shell syntax and installed programs can differ by platform. [Node.js shell requirements](https://nodejs.org/docs/latest-v22.x/api/child_process.html#shell-requirements)
+
+While the command runs, cmdval forwards `SIGINT` and `SIGTERM` it receives to the immediate shell process. If Node reports that the shell exited due to a signal, cmdval returns `128 + signal number`, such as `130` for `SIGINT`. On POSIX, terminal Ctrl+C normally reaches the foreground process group. A signal sent only to cmdval may leave shell descendants running. Windows console handling differs, and Node's forwarded signals can terminate the shell abruptly. [Node.js signal events](https://nodejs.org/docs/latest-v22.x/api/process.html#signal-events) · [Node.js ChildProcess.kill](https://nodejs.org/docs/latest-v22.x/api/child_process.html#subprocesskillsignal)
+
+### Import and export
+
+```sh
+cmdval export backup.json
+cmdval import backup.json
+cmdval export
+cmdval import < backup.json
+```
+
+Relative paths resolve from the current working directory. File export creates a new file exclusively and fails if the destination already exists. With no path, export writes only JSON to stdout. Export reads a complete snapshot without taking a lock and emits `[]` when the store is absent. An I/O error can leave an incomplete export file.
+
+Import reads UTF-8 JSON with a limit of 10 MiB of input bytes. With no path, pipe or redirect input into stdin. Interactive stdin is rejected. Import validates the whole document before touching storage and rejects duplicate names within the input after normalization. Existing names are skipped, with their command text and position preserved. New names are appended in input order. The CLI reports imported and skipped counts. An import with no additions leaves the stored JSON as it was.
+
+The JSON document is accumulated in memory before parsing. Streams enforce the byte limit as input arrives, but streams alone do not provide constant-memory processing. Raw bytes, decoded text, and parsed entries can require more memory than the input size. Export also builds the JSON document in memory, and an export can exceed the import limit.
+
 ## Storage
 
-cmdval stores commands as an indented UTF-8 JSON array at `~/.cmdval/commands.json`, with `~` resolved to your home directory. The first valid data command creates the file as an empty array. Command text is stored exactly as received.
+cmdval stores commands as an indented UTF-8 JSON array at `~/.cmdval/commands.json`, with `~` resolved to your home directory. Ordinary commands initialize an absent store as an empty array. A first import with additions creates the store with those entries. Command text is stored exactly as received.
 
 ```json
 [
@@ -67,7 +99,7 @@ Before a successful rename, cmdval leaves the destination alone and attempts to 
 
 ### Concurrent access
 
-`add`, `update`, and `delete` take an exclusive `~/.cmdval/commands.lock` before reading the store and hold it through validation and save. First-time initialization uses the same lock and publishes the empty JSON file with an atomic rename. Once the store exists, `list`, `get`, and `search` run without the lock and can see the previous complete snapshot while a save is in progress. [Node.js exclusive file creation](https://nodejs.org/docs/latest-v22.x/api/fs.html#file-system-flags)
+`add`, `update`, `delete`, and nonempty imports take an exclusive `~/.cmdval/commands.lock` before reading the store and hold it through merge or validation and save. First-time initialization uses the same lock and publishes the empty JSON file with an atomic rename. Once the store exists, `list`, `get`, `search`, `export`, and `run` read without the lock and can see the previous complete snapshot while a save is in progress. [Node.js exclusive file creation](https://nodejs.org/docs/latest-v22.x/api/fs.html#file-system-flags)
 
 The lock records the owner's PID, UTC acquisition time, and UUID token. On contention, cmdval retries every 100 milliseconds for up to five seconds using a monotonic clock. A timeout reports the lock path and any readable owner fields. An old timestamp or a missing PID is insufficient to identify a lock as abandoned.
 
@@ -90,15 +122,19 @@ npm test
 
 Use `npm run dev` to rebuild on changes. `npm test` compiles the project and runs the native Node.js test suite. Tests use temporary home directories. GitHub Actions runs the build and suite on Node.js 22 across Ubuntu, macOS, and Windows.
 
+Pushing a version tag triggers the release workflow. It verifies the tag against the npm version, builds and tests the compiled JavaScript, and attaches the tested tarball to the GitHub Release. [Release workflow](.github/workflows/release.yml) · [Changelog](CHANGELOG.md)
+
 ## Architecture
 
 - The CLI parses and validates arguments, initializes storage, dispatches commands, and formats output. [src/index.ts](src/index.ts)
-- The application layer handles CRUD and search. [src/commands.ts](src/commands.ts)
-- The storage layer handles filesystem access, JSON validation, atomic replacement, and interprocess locking. [src/storage.ts](src/storage.ts)
-- The model defines a command entry and its shared validation rules. [src/command-entry.ts](src/command-entry.ts)
+- The application layer handles CRUD, search, import merges, and export snapshots. [src/commands.ts](src/commands.ts)
+- Transfer I/O handles file and standard stream reads and writes. [src/transfer.ts](src/transfer.ts)
+- The execution module manages the child shell, exit status, and signals. [src/execution.ts](src/execution.ts)
+- The storage layer handles store access, atomic replacement, and interprocess locking. [src/storage.ts](src/storage.ts)
+- The model defines a command entry and the shared validation rules for entries and JSON documents. [src/command-entry.ts](src/command-entry.ts)
 
 ## Known limitations
 
-- cmdval never executes stored commands.
+- Saved commands depend on the platform's shell syntax and installed tools. Background processes and shell descendants follow the operating system's lifecycle rules.
 - Concurrent mutations require cooperating cmdval processes on a local filesystem.
 - Malformed or invalid storage produces an error and requires manual recovery.

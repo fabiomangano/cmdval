@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Verify the tag matches the package version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+      - run: npm ci
+      - name: Build release JavaScript
+        run: npm run build -- --sourceMap false
+      - name: Test release JavaScript
+        run: node --test "test/*.test.mjs"
+      - name: Pack the tested build
+        id: pack
+        run: |
+          filename="$(npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" --silent)"
+          printf 'asset=%s/%s\n' "$RUNNER_TEMP" "$filename" >> "$GITHUB_OUTPUT"
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_ASSET: ${{ steps.pack.outputs.asset }}
+        run: gh release create "$GITHUB_REF_NAME" "$RELEASE_ASSET" --verify-tag --generate-notes

@@ -129,6 +129,10 @@ test("concurrent first-time invocations wait for complete initial JSON", async (
   await waitFor(initializer, "before-rename");
   await assert.rejects(stat(file), { code: "ENOENT" });
 
+  const exporter = startWorker(t, home, "cli", "export");
+  await expectSuccess(exporter, "[]\n");
+  assert.ok(exporter.messages.every(({ type }) => type !== "attempt"));
+
   const second = startWorker(t, home, "cli", "list");
   await waitFor(second, "contended");
   await assert.rejects(stat(file), { code: "ENOENT" });
@@ -202,7 +206,7 @@ test("concurrent updates and deletes serialize their read-modify-write cycles", 
   ]);
 });
 
-test("list, get and search read complete snapshots while a writer holds the lock", async (t) => {
+test("list, get, search and export read complete snapshots while a writer holds the lock", async (t) => {
   const { home } = await temporaryStorage(t);
   await initializeStorage();
   await saveCommands([{ name: "git", command: "git status" }]);
@@ -213,6 +217,7 @@ test("list, get and search read complete snapshots while a writer holds the lock
     [["list"], "git: git status\n"],
     [["get", "git"], "git status\n"],
     [["search", "STATUS"], "git: git status\n"],
+    [["export"], JSON.stringify([{ name: "git", command: "git status" }], null, 2) + "\n"],
   ].map(async ([args, before]) => {
     const reader = startWorker(t, home, "cli", ...args);
     await expectSuccess(reader, before);
@@ -222,4 +227,46 @@ test("list, get and search read complete snapshots while a writer holds the lock
   resume(writer);
   await expectSuccess(writer, 'Updated "git".\n');
   await expectSuccess(startWorker(t, home, "cli", "get", "git"), "git diff\n");
+});
+
+test("a slow piped import lets another writer commit before the import takes its lock", async (t) => {
+  const { home, directory } = await temporaryStorage(t);
+  const importer = startWorker(t, home, "cli", "import");
+  importer.child.stdin.write('[{"name":"SHARED","command":"skip this"},');
+  await waitFor(importer, "input-ready");
+  assert.ok(importer.messages.every(({ type }) => type !== "attempt"));
+  await assert.rejects(stat(directory), { code: "ENOENT" });
+
+  await expectSuccess(startWorker(t, home, "cli", "add", "shared", "keep this"), 'Added "shared".\n');
+  importer.child.stdin.end('{"name":"imported","command":"echo imported"}]');
+  await expectSuccess(importer, "Imported 1, skipped 1.\n");
+  assert.deepEqual(await readCommands(), [
+    { name: "shared", command: "keep this" },
+    { name: "imported", command: "echo imported" },
+  ]);
+});
+
+test("concurrent imports and updates merge against the latest committed store", async (t) => {
+  const { home } = await temporaryStorage(t);
+  await initializeStorage();
+  await saveCommands([{ name: "existing", command: "old content" }]);
+  const first = startWorker(t, home, "pause-rename", "import");
+  first.child.stdin.end('[{"name":"shared","command":"keep first"},{"name":"first","command":"echo first"}]');
+  await waitFor(first, "before-rename");
+
+  const second = startWorker(t, home, "cli", "import");
+  second.child.stdin.end('[{"name":"SHARED","command":"skip second"},{"name":"second","command":"echo second"}]');
+  const update = startWorker(t, home, "cli", "update", "existing", "new content");
+  await Promise.all([waitFor(second, "contended"), waitFor(update, "contended")]);
+
+  resume(first);
+  await expectSuccess(first, "Imported 2, skipped 0.\n");
+  await expectSuccess(second, "Imported 1, skipped 1.\n");
+  await expectSuccess(update, 'Updated "existing".\n');
+  assert.deepEqual(await readCommands(), [
+    { name: "existing", command: "new content" },
+    { name: "shared", command: "keep first" },
+    { name: "first", command: "echo first" },
+    { name: "second", command: "echo second" },
+  ]);
 });

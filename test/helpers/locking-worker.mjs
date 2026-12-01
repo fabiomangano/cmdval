@@ -43,6 +43,9 @@ if (task === "pause-rename") {
     return rename(from, to);
   };
 }
+if (args.length === 1 && args[0] === "import") {
+  process.stdin.once("readable", () => report("input-ready"));
+}
 syncBuiltinESMExports();
 
 try {

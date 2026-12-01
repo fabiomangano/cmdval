@@ -1,3 +1,9 @@
 node_modules/
 /dist/
+/coverage/
 /cmdval-*.tgz
+/.cmdval/
+/backup.json
+/backup-*.json
+*.bak
+*.tmp

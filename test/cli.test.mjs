@@ -45,6 +45,9 @@ test("help and version work without storage", async (t) => {
     "update <name> <command>",
     "delete <name>",
     "search <query>",
+    "export [path]",
+    "import [path]",
+    "run <name>",
     "cmdval add git-status",
   ]) {
     assert.ok(help.stdout.includes(usage), usage);
@@ -72,6 +75,9 @@ test("rejects invalid arguments before touching storage", async (t) => {
     [["add", "git_status", ""], /"command" argument must contain/],
     [["update", "git_status", " \t"], /"command" argument must contain/],
     [["search", " \t"], /"query" argument must contain/],
+    [["run"], /expects exactly 1 argument/],
+    [["run", "git", "extra"], /received 2/],
+    [["run", "git status"], /only ASCII letters/],
     [["--help", "extra"], /expects exactly 0 arguments/],
     [["--version", "extra"], /expects exactly 0 arguments/],
   ]) {

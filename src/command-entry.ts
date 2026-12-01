@@ -35,3 +35,50 @@ export function parseCommandEntry(name: unknown, command: unknown): CommandEntry
     command: requireArgument(command, "command"),
   };
 }
+
+export function parseCommandDocument(content: string, source: string): CommandEntry[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(content);
+  } catch (error) {
+    throw new Error(`Invalid JSON in "${source}".`, { cause: error });
+  }
+  return validateCommands(data, source);
+}
+
+export function validateCommands(data: unknown, source: string): CommandEntry[] {
+  if (!Array.isArray(data)) {
+    throw new Error(`Invalid command data in "${source}". Expected an array.`);
+  }
+
+  const names = new Set<string>();
+  return data.map((value: unknown, index): CommandEntry => {
+    const location = `Invalid command entry at index ${index} in "${source}"`;
+
+    if (
+      typeof value !== "object" ||
+      value === null ||
+      !("name" in value) ||
+      !("command" in value)
+    ) {
+      throw new Error(`${location}. Expected an object with "name" and "command" fields.`);
+    }
+
+    let entry: CommandEntry;
+    try {
+      entry = parseCommandEntry(value.name, value.command);
+    } catch (error) {
+      if (!(error instanceof Error)) {
+        throw error;
+      }
+      throw new Error(`${location}. ${error.message}`, { cause: error });
+    }
+
+    if (names.has(entry.name)) {
+      throw new Error(`${location}. Duplicate command name "${entry.name}".`);
+    }
+
+    names.add(entry.name);
+    return entry;
+  });
+}

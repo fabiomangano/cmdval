@@ -1,10 +1,11 @@
 {
   "name": "cmdval",
   "private": true,
-  "version": "2.2.0",
-  "description": "Store and retrieve frequently used terminal commands.",
+  "version": "2.3.0",
+  "description": "Save, retrieve, and run frequently used terminal commands.",
   "files": [
-    "dist/*.js"
+    "dist/*.js",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=22"
@@ -15,8 +16,6 @@
     "test": "npm run build && node --test \"test/*.test.mjs\"",
     "prepack": "npm run build -- --sourceMap false"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
   "type": "module",
   "devDependencies": {
