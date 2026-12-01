@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs, { readFile, stat, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { join } from "node:path";
 import { test } from "node:test";
 import { initializeStorage, readCommands, saveCommands } from "../dist/storage.js";
 import { temporaryStorage } from "./helpers/temporary-storage.mjs";
@@ -80,24 +81,30 @@ test("filesystem errors from directory creation, reads, and writes propagate", a
   await assert.rejects(() => saveCommands([]), { code: "ENOENT" });
 
   await writeFile(directory, "blocking file", "utf8");
-  await assert.rejects(initializeStorage, { syscall: "mkdir" });
+  await assert.rejects(initializeStorage, (error) =>
+    error.syscall === "lstat" || error.syscall === "mkdir",
+  );
   assert.equal(await readFile(directory, "utf8"), "blocking file");
 });
 
 test("initialization propagates unexpected exclusive-write errors", async (t) => {
-  const { file } = await temporaryStorage(t);
-  const realWriteFile = fs.writeFile;
+  const { directory, file } = await temporaryStorage(t);
+  const realOpen = fs.open;
   const failure = Object.assign(new Error("I/O failure"), { code: "EIO" });
-  fs.writeFile = async (target, _data, options) => {
-    assert.equal(target, file);
-    assert.equal(options.flag, "wx");
-    throw failure;
+  fs.open = async (target, flags, mode) => {
+    if (target.startsWith(file + ".")) {
+      assert.equal(flags, "wx");
+      throw failure;
+    }
+    return realOpen(target, flags, mode);
   };
   syncBuiltinESMExports();
   t.after(() => {
-    fs.writeFile = realWriteFile;
+    fs.open = realOpen;
     syncBuiltinESMExports();
   });
 
   await assert.rejects(initializeStorage, (error) => error === failure);
+  await assert.rejects(stat(file), { code: "ENOENT" });
+  await assert.rejects(stat(join(directory, "commands.lock")), { code: "ENOENT" });
 });
