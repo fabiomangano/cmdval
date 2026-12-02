@@ -1,6 +1,6 @@
 # cmdval — Architettura e concetti di system engineering
 
-Una CLI cross-platform per archiviare, recuperare, trasferire ed eseguire comandi. Il progetto è servito a esplorare i meccanismi sottostanti a Node.js, al filesystem e alla gestione dei processi, non soltanto a implementare un CRUD.
+Una CLI cross-platform per archiviare, recuperare, trasferire ed eseguire comandi.
 
 ## Mappa del percorso
 
