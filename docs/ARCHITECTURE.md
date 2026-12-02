@@ -1,8 +1,8 @@
-# cmdval — Architettura e concetti di system engineering
+# cmdval — Architettura e implementazione
 
 Una CLI cross-platform per archiviare, recuperare, trasferire ed eseguire comandi.
 
-## Mappa del percorso
+## Indice
 
 | Capitolo | Argomenti |
 | --- | --- |
@@ -14,11 +14,11 @@ Una CLI cross-platform per archiviare, recuperare, trasferire ed eseguire comand
 | 06 • Stream e trasferimento | Buffer, backpressure, pipe, import/export |
 | 07 • Processi figli | spawn, exec, shell, segnali, sicurezza |
 | 08 • Qualità e release | Testing, CI, packaging, versioning, rollback |
-| 09 • Sintesi e ripasso | Decisioni, limiti e domande di autoverifica |
+| 09 • Contratto e scelte architetturali | Comandi, compromessi e limiti |
 
 ## Perimetro e stato
 
-Le quattro fasi didattiche V1–V4 risultano implementate secondo i report di Codex. Questo documento ricostruisce le decisioni discusse e distingue le garanzie ricercate dai risultati riportati. Non costituisce una revisione indipendente del repository: il codice sorgente, la CI nativa Linux/Windows e la release finale restano da verificare. Gli esempi di codice sono illustrativi.
+Questo documento descrive le decisioni tecniche, le garanzie previste e i risultati storici dei test. Gli esempi di codice sono illustrativi.
 
 ## 01 — CLI, runtime e distribuzione
 
@@ -60,7 +60,7 @@ cmdval --help
 
 npm link registra globalmente un collegamento al progetto locale, non una copia. Dopo modifiche al sorgente basta ricompilare, se il collegamento e il bin non cambiano. Un pacchetto npm non è un eseguibile standalone: il runtime deve essere installato. Le SEA di Node sono rimaste fuori scope.
 
-> **Da ricordare:** npm risolve la portabilità dell’invocazione; Node astrae molte differenze di esecuzione. Shell, quoting, permessi e filesystem richiedono comunque attenzione.
+npm rende portabile l’invocazione e Node astrae molte differenze di esecuzione tra piattaforme. Shell, quoting, permessi e filesystem variano ancora tra sistemi operativi.
 
 ## 02 — Architettura, dominio e type safety
 
@@ -95,7 +95,7 @@ argv contiene il percorso di Node, quello dello script, poi i parametri. La CLI 
 
 Array JSON di CommandEntry; il nome è la chiave univoca, case insensitive, normalizzata in lowercase. Sono ammessi caratteri ASCII alfanumerici, trattini e underscore. Il testo valido del comando resta invariato. Un array richiede ricerche O(n), accettabili per un piccolo archivio che viene comunque deserializzato interamente. Un oggetto indicizzato offre lookup tipicamente O(1), ma introduce altri vincoli (prototype, rappresentazione dei metadati). Gli ID numerici e UUID del Todo non sono più necessari.
 
-> **Da ricordare:** La validazione è un confine tra dati non attendibili e contratti tipizzati. TypeScript non sostituisce le verifiche runtime.
+I controlli a runtime verificano che i dati in ingresso rispettino i contratti tipizzati.
 
 ## 03 — Runtime Node.js e filesystem
 
@@ -108,7 +108,7 @@ JS → Node/libuv → worker del thread pool → kernel → filesystem
    ← risoluzione Promise / microtask ← completamento
 ```
 
-await sospende la funzione asincrona, non il thread. In una CLI sequenziale, le API sincrone sarebbero legittime e semplici; in un server bloccano la gestione delle altre richieste. Abbiamo scelto fs/promises per apprendere il modello asincrono, non per un vantaggio prestazionale garantito.
+cmdval accede al filesystem tramite `node:fs/promises`. Durante l’I/O asincrono, `await` sospende la funzione e lascia libero il thread JavaScript.
 
 ### Percorsi e storage
 
@@ -130,8 +130,6 @@ La versione finale coordina anche l’inizializzazione tramite lock e pubblicazi
 ### Validazione della persistenza
 
 JSON.parse restituisce any: trattare il risultato come unknown e verificare array, proprietà, vincoli e duplicati prima di usarlo. Un JSON sintatticamente valido può violare il modello. In caso di corruzione, segnalare l’errore senza azzerare o sovrascrivere l’archivio.
-
-> **Da ricordare:** Preferire primitive atomiche del sistema operativo alle sequenze check-then-act quando disponibili.
 
 ## 04 — Atomicità, durabilità e crash
 
@@ -167,7 +165,7 @@ Il primo fsync rende durevole il contenuto temporaneo prima di pubblicarlo. Il r
 | Prima del rename | Vecchio file preservato; possibile temporaneo residuo |
 | Dopo rename riuscito | Nuova versione visibile; durabilità non ancora certa se directory non sincronizzata |
 
-Un errore dopo il rename non equivale a un rollback: la sostituzione può essere già avvenuta. Un errore di cleanup non deve nascondere la causa primaria. Il report indica mode 0600 per il file sostitutivo su POSIX (lettura/scrittura del proprietario, soggetta a umask). Non è cifratura. Linux/macOS tentano il sync della directory; Windows lo salta. Nessun test ordinario dimostra la resistenza a un blackout.
+Un errore dopo il rename non equivale a un rollback: la sostituzione può essere già avvenuta. Un errore di cleanup non deve nascondere la causa primaria. Su POSIX, cmdval crea il file sostitutivo con permessi 0600 (lettura e scrittura per il proprietario, soggette a umask). Non è cifratura. Linux/macOS tentano il sync della directory; Windows lo salta. Nessun test ordinario dimostra la resistenza a un blackout.
 
 ## 05 — Concorrenza e locking
 
@@ -203,7 +201,7 @@ C elimina il nuovo lock credendolo ancora quello vecchio.
 
 Anche verificare il token e poi cancellare lascia una finestra TOCTOU. Abbiamo scelto nessuna rimozione automatica: timeout, diagnostica e recupero manuale soltanto dopo aver fermato tutte le istanze. È un compromesso che privilegia consistenza rispetto a disponibilità.
 
-> **Da ricordare:** Il lock è cooperativo: non impedisce a programmi esterni di modificare commands.json. I lock nativi del kernel e SQLite possono delegare gran parte di questa complessità; i filesystem di rete non rientrano nelle garanzie del progetto.
+Il lock coordina i processi che seguono lo stesso protocollo. Programmi esterni possono modificare `commands.json` direttamente. Le garanzie del progetto riguardano i filesystem locali.
 
 ## 06 — Stream, buffer e import/export
 
@@ -234,11 +232,9 @@ cat backup.json | cmdval import   # esempio Unix
 
 ### Contratto adottato
 
-Import da file o stdin non interattivo, con limite di 10 MiB misurato in byte e corretta decodifica UTF-8 attraverso i confini dei chunk. Leggere e validare tutto prima di acquisire il lock. Dentro la sezione critica leggere lo stato aggiornato, effettuare merge, saltare nomi già presenti e salvare atomicamente. Duplicati interni all’input o dati invalidi causano rifiuto dell’intera importazione; nessuna riscrittura se non ci sono aggiunte. Il report indica conteggi imported/skipped.
+Import da file o stdin non interattivo, con limite di 10 MiB misurato in byte e corretta decodifica UTF-8 attraverso i confini dei chunk. Leggere e validare tutto prima di acquisire il lock. Dentro la sezione critica leggere lo stato aggiornato, effettuare merge, saltare nomi già presenti e salvare atomicamente. Duplicati interni all’input o dati invalidi causano rifiuto dell’intera importazione; nessuna riscrittura se non ci sono aggiunte. La CLI mostra il numero di comandi importati e saltati.
 
 Export su stdout produce esclusivamente JSON; su file crea la destinazione in esclusiva, senza sovrascrivere. I percorsi relativi partono da cwd. Un errore di scrittura può lasciare un backup incompleto: limitazione accettata. Anche l’export costruisce il JSON in memoria.
-
-> **Da ricordare:** Ridurre la durata della sezione critica: parsing e validazione di dati esterni prima del lock, verifiche dipendenti dallo stato corrente dentro il lock.
 
 ## 07 — Processi figli ed esecuzione
 
@@ -267,13 +263,11 @@ Il processo padre attende la shell figlia, che può avviare altri programmi. La 
 
 ### Ciclo di vita e segnali
 
-Distinguere errori di avvio (evento error), terminazione ed esito del figlio. cmdval propaga l’exit code della shell. Il report indica inoltro SIGINT e SIGTERM alla shell immediata; gli esiti per segnale vengono mappati a 128 + numero del segnale (esempio SIGINT → 130). Non è garantita la terminazione dei discendenti; Windows ha una semantica dei segnali differente. Non si mantiene alcun lock sullo storage mentre il comando gira.
+Distinguere errori di avvio (evento error), terminazione ed esito del figlio. cmdval propaga l’exit code della shell e le inoltra direttamente SIGINT e SIGTERM. Se la shell termina per un segnale, cmdval restituisce 128 più il numero del segnale, per esempio 130 per SIGINT. Non è garantita la terminazione dei discendenti; Windows ha una semantica dei segnali differente. Non si mantiene alcun lock sullo storage mentre il comando gira.
 
 ### Sicurezza e confini di fiducia
 
 shell: true consente intenzionalmente l’esecuzione di testo arbitrario con i privilegi dell’utente. Un backup non attendibile può contenere comandi pericolosi. Soltanto run esegue; add, update, import, get, list e search trattano il contenuto come dati. Non interpoliamo parametri dinamici né aggiungiamo argomenti utente al testo della shell. Questo riduce una superficie di injection ma non offre sandboxing. Ispezionare i comandi importati prima di eseguirli.
-
-> **Da ricordare:** Separare process creation, interpretazione della shell, gestione degli stream ed exit status. Sono responsabilità distinte e trasferibili ad altri runtime.
 
 ## 08 — Qualità, packaging e release
 
@@ -291,13 +285,13 @@ Test unitari e applicativi, integrazione filesystem con home temporanee, invocaz
 | V3 | 51 | 98,57% / 96,71% / 94,92% |
 | V4 | 62 | 98,67% / 96,27% / 95,38% |
 
-Risultati dichiarati da Codex su macOS con Node 22.22.2; zero dipendenze runtime. CI configurata per Ubuntu, macOS e Windows, esiti nativi Windows/Linux da verificare. Coverage misura il codice esercitato, non dimostra l’assenza di bug.
+La tabella riporta i risultati storici su macOS con Node 22.22.2. La CI è configurata per Ubuntu, macOS e Windows. Gli esiti nativi su Windows e Linux restano da verificare. Il progetto ha zero dipendenze runtime. Coverage misura il codice esercitato, non dimostra l’assenza di bug.
 
 ### Distribuzione e versionamento
 
 npm pack --dry-run ispeziona il contenuto; npm pack produce il tarball .tgz, da verificare con installazione locale. Il pacchetto deve includere dist, README e metadata necessari, preservare lo shebang ed escludere sorgenti/test se non necessari. La pipeline di release proposta usa npm ci, build, test e npm pack; associa il tarball a una GitHub Release senza pubblicare su npm.
 
-SemVer: major per breaking changes, minor per funzionalità compatibili, patch per fix compatibili. Le V1–V4 didattiche non implicano quattro major release. Tag annotato = riferimento a un commit più metadata; release = artefatti e note; deployment = installazione di una release. Convenzione scelta: un tag di versione → una release → zero o più deployment. Tag di milestone non-release possibili con naming distinto.
+SemVer: major per breaking changes, minor per funzionalità compatibili, patch per fix compatibili. Le sigle da V1 a V4 nella tabella identificano le fasi di sviluppo. Tag annotato = riferimento a un commit più metadata; release = artefatti e note; deployment = installazione di una release. Convenzione scelta: un tag di versione → una release → zero o più deployment. Tag di milestone non-release possibili con naming distinto.
 
 ```bash
 git tag -n
@@ -308,7 +302,7 @@ npm install -g ./cmdval-1.0.0.tgz   # rollback artefatto
 
 Build once, deploy many: ridistribuire lo stesso artefatto, non ricompilarlo per il rollback. Il rollback del software non ripristina automaticamente i dati. Versione definitiva e workflow release non risultano ancora confermati.
 
-## 09 — Sintesi e domande di ripasso
+## 09 — Contratto e scelte architetturali
 
 ### Contratto finale della CLI
 
@@ -320,36 +314,18 @@ cmdval import [path]            cmdval export [path]
 cmdval run <name>               --help / --version
 ```
 
-### Decisioni da saper motivare
+### Decisioni e compromessi
 
 | Scelta | Perché / compromesso |
 | --- | --- |
 | JSON array, zero dipendenze | Semplicità; O(n), memoria proporzionale al documento |
-| I/O asincrono | Valore formativo; sync sarebbe adeguato alla CLI |
+| I/O asincrono | Le operazioni sul filesystem lasciano libero il thread JavaScript |
 | Temp + flush + rename | Atomicità e migliore durabilità; non risolve concorrenza |
 | Lock cooperativo | Isolamento delle modifiche; recovery manuale dopo crash |
 | Import merge, limite 10 MiB | Preserva archivio; niente parsing incrementale |
 | spawn con shell e stdio inherit | Supporta operatori shell, output diretto; rischio codice arbitrario |
 | Test nativi e tarball versionato | Meno dipendenze, verifiche ripetibili, rollback artefatto |
 
-### Autoverifica (senza quiz obbligatori)
+### Perimetro e verifiche
 
-- Perché npm link funziona anche su Windows senza supporto nativo allo shebang?
-
-- Perché una Promise risolta da writeFile non garantisce la durabilità? Che differenza c’è tra fsync del file e della directory?
-
-- Perché rename atomico e I/O sincrono non prevengono il Lost Update?
-
-- Perché wx non è un lock nativo e perché non eliminiamo automaticamente un lock scaduto?
-
-- Perché uno stream non implica memoria costante? Che cosa segnala write() === false?
-
-- Perché validare l’import prima del lock, ma verificare i duplicati con lo storage dentro il lock?
-
-- Quando spawn è preferibile a exec? Cosa cambia con shell: true e stdio: inherit?
-
-- Quali rischi rimangono in caso di crash, esecuzione di discendenti, input non fidato o rollback?
-
-### Chiusura
-
-Non sono previste ulteriori funzionalità. Parametrizzazione avanzata, modalità interattiva, SEA e recovery automatico restano fuori scope. Da completare: review del codice, esiti CI cross-platform, verifica del tag/versione, release e artefatto. Il principio del percorso è delegare l’implementazione a Codex senza delegare comprensione, trade-off e responsabilità delle decisioni.
+Non sono previste ulteriori funzionalità. Parametrizzazione avanzata, modalità interattiva, SEA e recovery automatico restano fuori scope. Restano da completare la review del codice e le verifiche di CI cross-platform, tag e versione, release e artefatto.
