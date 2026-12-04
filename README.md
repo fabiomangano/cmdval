@@ -1,6 +1,24 @@
 # cmdval
 
-cmdval is a lightweight CLI for saving, finding, and running terminal commands by name. It runs on macOS, Linux, and Windows.
+A lightweight, cross-platform CLI for managing and executing reusable terminal commands.
+
+Built with TypeScript and Node.js, cmdval provides reliable local command storage and execution without runtime dependencies.
+
+# Highlights
+
+Zero runtime dependencies.
+
+Atomic filesystem operations and crash-aware persistence.
+
+Interprocess locking and concurrent access management.
+
+Cross-platform shell execution and signal forwarding.
+
+Validated JSON import and export.
+
+Automated testing across Linux, macOS and Windows.
+
+Automated build and release workflows.
 
 ## Requirements
 
