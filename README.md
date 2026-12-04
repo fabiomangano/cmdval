@@ -4,21 +4,21 @@ A lightweight, cross-platform CLI for managing and executing reusable terminal c
 
 Built with TypeScript and Node.js, cmdval provides reliable local command storage and execution without runtime dependencies.
 
-# Highlights
+## Highlights
 
-Zero runtime dependencies.
+- Zero runtime dependencies.
 
-Atomic filesystem operations and crash-aware persistence.
+- Atomic filesystem operations and crash-aware persistence.
 
-Interprocess locking and concurrent access management.
+- Interprocess locking and concurrent access management.
 
-Cross-platform shell execution and signal forwarding.
+- Cross-platform shell execution and signal forwarding.
 
-Validated JSON import and export.
+- Validated JSON import and export.
 
-Automated testing across Linux, macOS and Windows.
+- Automated testing across Linux, macOS and Windows.
 
-Automated build and release workflows.
+- Automated build and release workflows.
 
 ## Requirements
 
